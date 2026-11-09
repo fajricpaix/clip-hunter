@@ -1,0 +1,8 @@
+work/
+*.mp4
+*.m4a
+*.webm
+*.wav
+*.part
+__pycache__/
+.DS_Store
