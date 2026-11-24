@@ -570,12 +570,16 @@ def chunks(words, max_words=3, max_chars=18):
         yield group
 
 
+# BGR colours: yellow, cyan, green, pink, orange. One per caption group, so the screen is never one tone.
+HIGHLIGHTS = ["&H0035D4FF&", "&H00FFE840&", "&H0070F070&", "&H00C080FF&", "&H003C9CFF&"]
+
+
 def build_ass(words, clip_start, clip_len, hook, font):
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
             "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
             "MarginL, MarginR, MarginV, Encoding\n"
-            f"Style: Sub,{font},88,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,7,0,2,60,60,520,1\n"
+            f"Style: Sub,{font},96,&H00FFFFFF,&H00FFFFFF,&H00101010,&H90000000,-1,0,0,0,100,100,2,0,1,9,5,2,50,50,540,1\n"
             f"Style: Hook,{font},70,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,18,0,8,80,80,170,1\n"
             "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     ev = []
@@ -599,7 +603,10 @@ def build_ass(words, clip_start, clip_len, hook, font):
             if end <= start or end <= 0 or start >= clip_len:
                 continue
             last_end = end
-            parts = [("{\\c&H0035D4FF&}" + ass_text(x["w"]) + "{\\c&H00FFFFFF&}") if j == i else ass_text(x["w"])
+            # Active word: group colour + quick pop (scale 120% -> 100%); other words white.
+            hi = HIGHLIGHTS[gi % len(HIGHLIGHTS)]
+            pop = "{\\c" + hi + "\\fscx120\\fscy120\\t(0,120,\\fscx100\\fscy100)}"
+            parts = [(pop + ass_text(x["w"]) + "{\\c&H00FFFFFF&}") if j == i else ass_text(x["w"])
                      for j, x in enumerate(group)]
             ev.append(f"Dialogue: 0,{ass_time(start)},{ass_time(min(end, clip_len))},Sub,,0,0,0,," + " ".join(parts))
     return head + "\n".join(ev) + "\n"
@@ -763,7 +770,7 @@ def main():
     p.add_argument("--hook", help="headline for the first seconds")
     p.add_argument("--commentary", help="your voice track; the original audio ducks under it")
     p.add_argument("--no-subs", action="store_true")
-    p.add_argument("--font", default="Arial")
+    p.add_argument("--font", default="Avenir Next Condensed Heavy")
     p.add_argument("--keep-raw", action="store_true")
 
     a = ap.parse_args()
