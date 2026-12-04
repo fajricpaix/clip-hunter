@@ -413,7 +413,7 @@ def cmd_fetch(a):
         info = json.loads(run(["yt-dlp", "-J", "--no-playlist"] + auth + [a.source]).stdout)
         lang = a.lang or info.get("language") or "en"
         out = os.path.join(wd, "audio.%(ext)s")
-        base = ["yt-dlp", "--no-playlist", "--ignore-errors", "--no-progress", "--force-overwrites", "-o", out]
+        base = ["yt-dlp", "--no-playlist", "--ignore-errors", "--newline", "--force-overwrites", "-o", out]
         subprocess.run(base + ["-f", "ba[ext=m4a]/ba/b", "--write-subs", "--write-auto-subs",
                                "--sub-format", "json3/vtt/best", "--sub-langs", f"{lang}-orig,{lang}"]
                        + auth + [a.source], check=False)
@@ -574,17 +574,20 @@ def chunks(words, max_words=3, max_chars=18):
 HIGHLIGHTS = ["&H0035D4FF&", "&H00FFE840&", "&H0070F070&", "&H00C080FF&", "&H003C9CFF&"]
 
 
-def build_ass(words, clip_start, clip_len, hook, font):
+def build_ass(words, clip_start, clip_len, hook, font, cta=None):
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
             "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
             "MarginL, MarginR, MarginV, Encoding\n"
             f"Style: Sub,{font},96,&H00FFFFFF,&H00FFFFFF,&H00101010,&H90000000,-1,0,0,0,100,100,2,0,1,9,5,2,50,50,540,1\n"
             f"Style: Hook,{font},70,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,-1,0,0,0,100,100,0,0,3,18,0,8,80,80,170,1\n"
+            f"Style: Cta,{font},64,&H00FFFFFF,&H00FFFFFF,&H00101010,&H90000000,-1,0,0,0,100,100,0,0,1,7,4,2,60,60,260,1\n"
             "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     ev = []
     if hook:
         ev.append(f"Dialogue: 1,{ass_time(0)},{ass_time(min(3.5, clip_len))},Hook,,0,0,0,,{ass_text(hook)}")
+    if cta and clip_len > 6:
+        ev.append(f"Dialogue: 2,{ass_time(clip_len - 2.5)},{ass_time(clip_len)},Cta,,0,0,0,,{ass_text(cta)}")
     # One caption on screen at a time: a group ends when the next one starts, even if the
     # caption source gives the last word a long end time (YouTube captions often do).
     groups = list(chunks(words))
@@ -613,7 +616,9 @@ def build_ass(words, clip_start, clip_len, hook, font):
 
 
 def video_filter(layout, w, h, facecam, crop_x):
-    if layout == "fit":
+    # Source already 9:16 or narrower (e.g. a vertical live): split/crop would crop
+    # wider than the scaled frame and ffmpeg writes nothing. Fit it instead.
+    if layout == "fit" or w * 16 <= h * 9 + 16:
         return ("[0:v]split=2[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
                 "boxblur=30:2[bg2];[fg]scale=1080:-2[fg2];[bg2][fg2]overlay=(W-w)/2:(H-h)/2,setsar=1[v]")
     scaled = lambda ht: round(w * ht / h / 2) * 2  # noqa: E731
@@ -662,10 +667,10 @@ def cmd_cut(a):
     graph = video_filter(a.layout, info["width"], info["height"], a.facecam, a.crop_x)
     vout = "[v]"
     words = [] if a.no_subs else words_for(wd, a.id, start, end)
-    if words or a.hook:
+    if words or a.hook or a.cta:
         ass = f"{name}.ass"
         with open(os.path.join(out_dir, ass), "w", encoding="utf-8") as f:
-            f.write(build_ass(words, start, dur, a.hook, a.font))
+            f.write(build_ass(words, start, dur, a.hook, a.font, a.cta))
         graph += f";[v]ass={ass}[vs]"
         vout = "[vs]"
 
@@ -768,6 +773,7 @@ def main():
     p.add_argument("--facecam", help="x,y,w,h in pixels or 0-1 fractions, for --layout split")
     p.add_argument("--crop-x", type=float, default=0.5, help="horizontal crop position, 0-1")
     p.add_argument("--hook", help="headline for the first seconds")
+    p.add_argument("--cta", help="call-to-action text shown in the last 2.5 seconds")
     p.add_argument("--commentary", help="your voice track; the original audio ducks under it")
     p.add_argument("--no-subs", action="store_true")
     p.add_argument("--font", default="Avenir Next Condensed Heavy")
