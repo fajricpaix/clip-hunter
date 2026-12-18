@@ -146,6 +146,10 @@ def main():
         assert frame_diff(plain["clip"], looped["clip"], 3.0) < 0.5, "loop fade must not touch the middle"
         assert frame_diff(plain["clip"], plain["clip"], 7.9, 0.0) > 2, "fixture frames must differ over time"
         assert frame_diff(looped["clip"], looped["clip"], 7.9, 0.0) < 1.0, "last frame does not land on the first"
+        # everything the app sends at once: hook + captions + zoom + loop on one clip
+        combo = json.loads(sh(py, CLIP, "cut", "--dir", work, "--start", "453", "--end", "461", "--hook", "combo",
+                              "--cta", "sub", "--peak", "4", "--loop-fade", "0.5", "--name", "combo").stdout)
+        assert abs(combo["duration"] - 8) < 0.5 and (combo["width"], combo["height"]) == (1080, 1920), combo
         print("PASS")
     finally:
         if "--keep" in sys.argv:
