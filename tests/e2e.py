@@ -25,9 +25,10 @@ def sh(*cmd):
     return subprocess.run(cmd, check=True, capture_output=True, text=True)
 
 
-def frame_diff(a, b, t):
-    """Mean luma difference (0-255) between the frames of two clips at second t."""
-    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", a, "-ss", str(t), "-i", b, "-frames:v", "1",
+def frame_diff(a, b, t, tb=None):
+    """Mean luma difference (0-255) between clip a at second t and clip b at second tb (default t)."""
+    tb = t if tb is None else tb
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", a, "-ss", str(tb), "-i", b, "-frames:v", "1",
                         "-filter_complex", "[0:v][1:v]blend=all_mode=difference,signalstats,metadata=print:file=-",
                         "-f", "null", "-"], capture_output=True, text=True, check=True)
     return float(next(l for l in r.stdout.splitlines() if "YAVG" in l).split("=")[1])
@@ -136,6 +137,15 @@ def main():
                                 "--peak", "4", "--name", "zoomed2").stdout)
         assert frame_diff(plain["clip"], zoomed2["clip"], 1.0) < 0.5, "zoom must not start before the peak"
         assert frame_diff(plain["clip"], zoomed2["clip"], 4.1) > 2, "zoom did not show at the peak"
+        # loop fade: guard on the numbers, then the last frame must land on the first frame
+        assert cliplib.loop_fade_ok(0.5, 8)
+        assert not any(cliplib.loop_fade_ok(f, d) for f, d in [(0.0, 8), (0.1, 8), (2.0, 20), (0.5, 1.5)])
+        looped = json.loads(sh(py, CLIP, "cut", "--dir", work, "--start", "453", "--end", "461", "--no-subs",
+                               "--loop-fade", "0.5", "--name", "looped").stdout)
+        assert abs(looped["duration"] - 8) < 0.5 and (looped["width"], looped["height"]) == (1080, 1920), looped
+        assert frame_diff(plain["clip"], looped["clip"], 3.0) < 0.5, "loop fade must not touch the middle"
+        assert frame_diff(plain["clip"], plain["clip"], 7.9, 0.0) > 2, "fixture frames must differ over time"
+        assert frame_diff(looped["clip"], looped["clip"], 7.9, 0.0) < 1.0, "last frame does not land on the first"
         print("PASS")
     finally:
         if "--keep" in sys.argv:

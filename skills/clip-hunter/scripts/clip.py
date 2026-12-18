@@ -654,6 +654,14 @@ def zoom_expr(peak, dur):
             f"if(lt(t,{peak + ZOOM_HOLD + ZOOM_DOWN:.3f}),{ZOOM_MAX}-{gain}*(t-{peak + ZOOM_HOLD:.3f})/{ZOOM_DOWN},1))))")
 
 
+LOOP_HOLD = 0.1
+
+
+def loop_fade_ok(fade, dur):
+    """A usable loop-fade length: 0.2-1.5 s and at most a quarter of the clip. Anything else is ignored, not an error."""
+    return bool(fade) and 0.2 <= fade <= 1.5 and fade <= dur / 4
+
+
 def cmd_cut(a):
     need("ffmpeg")
     wd, src = a.dir, source(a.dir)
@@ -687,6 +695,14 @@ def cmd_cut(a):
         graph += (f";[v]scale=w='trunc(1080*({zoom})/2)*2':h='trunc(1920*({zoom})/2)*2':eval=frame,"
                   "crop=1080:1920[vz]")
         vout = "[vz]"
+    if loop_fade_ok(a.loop_fade, dur):
+        # Hold the first frame and fade it in over the last seconds, so the clip ends exactly where it begins.
+        # The fade completes LOOP_HOLD s before the end, so the very last frames are the first frame (fps-independent).
+        f = a.loop_fade
+        graph += (f";{vout}split=2[lm][lf];[lf]trim=end_frame=1,setpts=PTS-STARTPTS,format=yuva420p,"
+                  f"loop=loop=-1:size=1,fade=t=in:st={dur - f - LOOP_HOLD:.3f}:d={f}:alpha=1[lfa];"
+                  "[lm][lfa]overlay=shortest=1,format=yuv420p[vl]")
+        vout = "[vl]"
     words = [] if a.no_subs else words_for(wd, a.id, start, end)
     if words or a.hook or a.cta:
         ass = f"{name}.ass"
@@ -794,6 +810,8 @@ def main():
     p.add_argument("--facecam", help="x,y,w,h in pixels or 0-1 fractions, for --layout split")
     p.add_argument("--crop-x", type=float, default=0.5, help="horizontal crop position, 0-1")
     p.add_argument("--peak", type=float, help="seconds into the clip where a short zoom (1.0 to 1.15) peaks")
+    p.add_argument("--loop-fade", type=float, default=0,
+                   help="blend the last N seconds (0.2-1.5) into the first frame so the clip loops")
     p.add_argument("--hook", help="headline for the first seconds")
     p.add_argument("--cta", help="call-to-action text shown in the last 2.5 seconds")
     p.add_argument("--commentary", help="your voice track; the original audio ducks under it")
