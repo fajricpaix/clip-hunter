@@ -639,6 +639,21 @@ def video_filter(layout, w, h, facecam, crop_x):
     return f"[0:v]scale={gw}:1920,crop=1080:1920:{int((gw - 1080) * crop_x)}:0,setsar=1[v]"
 
 
+ZOOM_MAX, ZOOM_UP, ZOOM_HOLD, ZOOM_DOWN = 1.15, 0.3, 0.3, 0.4
+
+
+def zoom_expr(peak, dur):
+    """ffmpeg expression for the zoom factor over time t: 1.0 -> ZOOM_MAX ending at `peak`, hold, then back down.
+
+    None when `peak` is missing or too close to the clip edges (no zoom, never an error)."""
+    if peak is None or peak < ZOOM_UP or peak > dur - (ZOOM_HOLD + ZOOM_DOWN):
+        return None
+    a, gain = peak - ZOOM_UP, ZOOM_MAX - 1
+    return (f"if(lt(t,{a:.3f}),1,if(lt(t,{peak:.3f}),1+{gain}*(t-{a:.3f})/{ZOOM_UP},"
+            f"if(lt(t,{peak + ZOOM_HOLD:.3f}),{ZOOM_MAX},"
+            f"if(lt(t,{peak + ZOOM_HOLD + ZOOM_DOWN:.3f}),{ZOOM_MAX}-{gain}*(t-{peak + ZOOM_HOLD:.3f})/{ZOOM_DOWN},1))))")
+
+
 def cmd_cut(a):
     need("ffmpeg")
     wd, src = a.dir, source(a.dir)
@@ -666,12 +681,18 @@ def cmd_cut(a):
 
     graph = video_filter(a.layout, info["width"], info["height"], a.facecam, a.crop_x)
     vout = "[v]"
+    # Effects go on the picture before captions, so hook/CTA/subtitles never scale with the zoom.
+    zoom = zoom_expr(a.peak, dur)
+    if zoom:
+        graph += (f";[v]scale=w='trunc(1080*({zoom})/2)*2':h='trunc(1920*({zoom})/2)*2':eval=frame,"
+                  "crop=1080:1920[vz]")
+        vout = "[vz]"
     words = [] if a.no_subs else words_for(wd, a.id, start, end)
     if words or a.hook or a.cta:
         ass = f"{name}.ass"
         with open(os.path.join(out_dir, ass), "w", encoding="utf-8") as f:
             f.write(build_ass(words, start, dur, a.hook, a.font, a.cta))
-        graph += f";[v]ass={ass}[vs]"
+        graph += f";{vout}ass={ass}[vs]"
         vout = "[vs]"
 
     extra = []
@@ -772,6 +793,7 @@ def main():
     p.add_argument("--layout", choices=["crop", "split", "fit"], default="crop")
     p.add_argument("--facecam", help="x,y,w,h in pixels or 0-1 fractions, for --layout split")
     p.add_argument("--crop-x", type=float, default=0.5, help="horizontal crop position, 0-1")
+    p.add_argument("--peak", type=float, help="seconds into the clip where a short zoom (1.0 to 1.15) peaks")
     p.add_argument("--hook", help="headline for the first seconds")
     p.add_argument("--cta", help="call-to-action text shown in the last 2.5 seconds")
     p.add_argument("--commentary", help="your voice track; the original audio ducks under it")

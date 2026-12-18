@@ -25,6 +25,14 @@ def sh(*cmd):
     return subprocess.run(cmd, check=True, capture_output=True, text=True)
 
 
+def frame_diff(a, b, t):
+    """Mean luma difference (0-255) between the frames of two clips at second t."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", a, "-ss", str(t), "-i", b, "-frames:v", "1",
+                        "-filter_complex", "[0:v][1:v]blend=all_mode=difference,signalstats,metadata=print:file=-",
+                        "-f", "null", "-"], capture_output=True, text=True, check=True)
+    return float(next(l for l in r.stdout.splitlines() if "YAVG" in l).split("=")[1])
+
+
 def chat_line(t, text):
     item = {"liveChatTextMessageRenderer": {"message": {"runs": [{"text": text}]}}}
     return json.dumps({"replayChatItemAction": {
@@ -114,6 +122,20 @@ def main():
                 to_s = lambda t: int(t.split(":")[0]) * 3600 + int(t.split(":")[1]) * 60 + float(t.split(":")[2])
                 subs.append((to_s(a), to_s(b)))
         assert subs and all(subs[k][1] <= subs[k + 1][0] + 1e-6 for k in range(len(subs) - 1)), "captions overlap"
+        # zoom at the peak: guard on the expression, then a real cut keeps size and length
+        assert cliplib.zoom_expr(None, 10) is None
+        assert cliplib.zoom_expr(0.1, 10) is None
+        assert cliplib.zoom_expr(9.5, 10) is None
+        assert cliplib.zoom_expr(5.0, 10) is not None
+        zoomed = json.loads(sh(py, CLIP, "cut", "--dir", work, "--start", "453", "--end", "461",
+                               "--peak", "4", "--name", "zoomed").stdout)
+        assert abs(zoomed["duration"] - 8) < 0.5 and (zoomed["width"], zoomed["height"]) == (1080, 1920), zoomed
+        plain = json.loads(sh(py, CLIP, "cut", "--dir", work, "--start", "453", "--end", "461", "--no-subs",
+                              "--name", "plain").stdout)
+        zoomed2 = json.loads(sh(py, CLIP, "cut", "--dir", work, "--start", "453", "--end", "461", "--no-subs",
+                                "--peak", "4", "--name", "zoomed2").stdout)
+        assert frame_diff(plain["clip"], zoomed2["clip"], 1.0) < 0.5, "zoom must not start before the peak"
+        assert frame_diff(plain["clip"], zoomed2["clip"], 4.1) > 2, "zoom did not show at the peak"
         print("PASS")
     finally:
         if "--keep" in sys.argv:
